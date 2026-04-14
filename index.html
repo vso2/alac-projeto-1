@@ -1,0 +1,884 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Oversampling & Numerical Instability</title>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Syne:wght@400;600;700&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/12.4.2/math.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/numeric/1.2.6/numeric.min.js"></script>
+<style>
+  :root {
+    --bg:  #0a0e14;
+    --bg2: #111720;
+    --bg3: #1a2233;
+    --border:  rgba(100,180,255,0.10);
+    --border2: rgba(100,180,255,0.20);
+    --accent:  #4fa3e8;
+    --coral:   #e8934f;
+    --green:   #4fe8a3;
+    --red:     #e84f6a;
+    --purple:  #a34fe8;
+    --text:    #d8e8f8;
+    --muted:   #6a8aaa;
+    --mono: 'JetBrains Mono', monospace;
+    --sans: 'Syne', sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: var(--sans); min-height: 100vh; }
+
+  header {
+    border-bottom: 1px solid var(--border2);
+    padding: 18px 40px;
+    display: flex; align-items: baseline; gap: 20px;
+    background: var(--bg2);
+  }
+  header h1 { font-size: 17px; font-weight: 700; letter-spacing: .05em; color: var(--accent); }
+  header p  { font-size: 11px; color: var(--muted); font-family: var(--mono); }
+
+  .layout {
+    display: grid;
+    grid-template-columns: 280px 1fr;
+    min-height: calc(100vh - 57px);
+  }
+
+  aside {
+    background: var(--bg2);
+    border-right: 1px solid var(--border);
+    padding: 22px 18px;
+    display: flex; flex-direction: column; gap: 22px;
+    overflow-y: auto;
+  }
+
+  .sec-label {
+    font-family: var(--mono); font-size: 9px; letter-spacing: .14em;
+    color: var(--muted); text-transform: uppercase;
+    border-bottom: 1px solid var(--border); padding-bottom: 5px; margin-bottom: 10px;
+  }
+
+  .slider-row { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
+  .slider-row label {
+    font-size: 11px; color: var(--muted); font-family: var(--mono);
+    display: flex; justify-content: space-between;
+  }
+  .slider-row label span { color: var(--text); font-weight: 500; }
+
+  input[type=range] {
+    -webkit-appearance: none; width: 100%; height: 3px;
+    background: var(--bg3); border-radius: 2px; outline: none;
+    border: 1px solid var(--border2);
+  }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; width: 13px; height: 13px;
+    border-radius: 50%; background: var(--accent); cursor: pointer;
+    border: 2px solid var(--bg2);
+  }
+
+  .prec-group { display: flex; flex-direction: column; gap: 7px; }
+  .prec-btn {
+    background: var(--bg3); border: 1px solid var(--border);
+    color: var(--muted); font-family: var(--mono); font-size: 11px;
+    padding: 7px 11px; cursor: pointer; border-radius: 4px;
+    display: flex; justify-content: space-between; align-items: center;
+    transition: all .12s;
+  }
+  .prec-btn:hover { border-color: var(--accent); color: var(--text); }
+  .prec-btn.active { border-color: var(--accent); background: rgba(79,163,232,.12); color: var(--accent); }
+  .prec-btn .eps { font-size: 10px; opacity: .7; }
+
+  .metrics { display: flex; flex-direction: column; gap: 7px; }
+  .metric {
+    background: var(--bg3); border: 1px solid var(--border);
+    border-radius: 4px; padding: 9px 11px;
+    display: flex; flex-direction: column; gap: 2px;
+  }
+  .metric-label { font-family: var(--mono); font-size: 9px; letter-spacing: .08em; color: var(--muted); text-transform: uppercase; }
+  .metric-value { font-family: var(--mono); font-size: 15px; font-weight: 500; color: var(--text); }
+  .metric-value.bad  { color: var(--red); }
+  .metric-value.warn { color: var(--coral); }
+  .metric-value.good { color: var(--green); }
+
+  .status-bar {
+    padding: 9px 12px; border-radius: 4px;
+    font-family: var(--mono); font-size: 11px; font-weight: 500;
+    text-align: center; letter-spacing: .05em; transition: all .25s;
+  }
+  .status-bar.stable   { background: rgba(79,232,163,.1);  border: 1px solid rgba(79,232,163,.3);  color: var(--green); }
+  .status-bar.unstable { background: rgba(232,79,106,.1);  border: 1px solid rgba(232,79,106,.3);  color: var(--red); }
+  .status-bar.warning  { background: rgba(232,147,79,.1);  border: 1px solid rgba(232,147,79,.3);  color: var(--coral); }
+
+  .eq-box {
+    background: var(--bg3); border: 1px solid var(--border2);
+    border-radius: 4px; padding: 10px 13px;
+    font-family: var(--mono); font-size: 11px; color: var(--muted); line-height: 1.9;
+  }
+  .eq-box .h1 { color: var(--accent); }
+  .eq-box .h2 { color: var(--coral); }
+  .eq-box .h3 { color: var(--green); }
+
+  .nyq-info {
+    font-family: var(--mono); font-size: 10px; color: var(--muted);
+    padding: 6px 9px; background: var(--bg3); border-radius: 3px;
+    border-left: 2px solid var(--coral);
+  }
+
+  main { padding: 22px; display: flex; flex-direction: column; gap: 18px; overflow-y: auto; }
+
+  .charts-top    { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 18px; }
+  .charts-error  { display: grid; grid-template-columns: 1fr; gap: 18px; }
+  .charts-bottom { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 18px; }
+
+  .card {
+    background: var(--bg2); border: 1px solid var(--border);
+    border-radius: 8px; padding: 15px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .card-title {
+    font-family: var(--mono); font-size: 10px; letter-spacing: .09em;
+    color: var(--muted); text-transform: uppercase;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .tag { font-size: 9px; padding: 2px 7px; border-radius: 3px; letter-spacing: .05em; }
+  .tag-good { background: rgba(79,232,163,.15); color: var(--green);  border: 1px solid rgba(79,232,163,.3); }
+  .tag-bad  { background: rgba(232,79,106,.15); color: var(--red);    border: 1px solid rgba(232,79,106,.3); }
+  .tag-info { background: rgba(79,163,232,.15); color: var(--accent); border: 1px solid rgba(79,163,232,.3); }
+  .tag-warn { background: rgba(232,147,79,.15); color: var(--coral);  border: 1px solid rgba(232,147,79,.3); }
+
+  .chart-wrap { position: relative; }
+
+  .legend {
+    display: flex; gap: 14px; flex-wrap: wrap;
+    font-family: var(--mono); font-size: 10px; color: var(--muted);
+  }
+  .legend-item { display: flex; align-items: center; gap: 5px; }
+  .leg-dot  { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+  .leg-line { width: 16px; height: 2px; border-radius: 1px; flex-shrink: 0; }
+  .leg-dash { width: 16px; height: 0; border-top: 2px dashed; flex-shrink: 0; }
+
+  .heatmap-wrap { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+  #heatmap { border: 1px solid var(--border); border-radius: 3px; image-rendering: pixelated; }
+  .heatmap-sub { font-family: var(--mono); font-size: 9px; color: var(--muted); text-align: center; }
+
+  .note-box {
+    font-family: var(--mono); font-size: 10px; color: var(--muted);
+    padding: 8px 11px; background: var(--bg3); border-radius: 3px;
+    border-left: 2px solid var(--accent); line-height: 1.7;
+  }
+  .note-box span { color: var(--text); }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>OVERSAMPLING &amp; NUMERICAL INSTABILITY</h1>
+  <p>álgebra linear avançada · demo de reconstrução de sinal</p>
+</header>
+
+<div class="layout">
+<aside>
+  <div>
+    <div class="sec-label">Modelo do protocolo</div>
+    <div class="eq-box">
+      x(t) = <span class="h3">c₁</span>sin(2πf₁t)<br>
+      &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;+ <span class="h3">c₂</span>sin(2πf₂t) + …<br><br>
+      <span class="h1">A</span><span class="h3">c</span> = <span class="h2">b</span><br>
+      <span style="font-size:9px">Aᵢⱼ = sin(2πfⱼ · tᵢ)</span>
+    </div>
+  </div>
+
+  <div>
+    <div class="sec-label">Amostragem</div>
+    <div class="slider-row">
+      <label>Δt (intervalo de amostragem) <span id="lbl-dt">0.050 s</span></label>
+      <input type="range" id="sl-dt" min="1" max="200" value="50" step="1">
+    </div>
+    <div class="slider-row">
+      <label>k — portadoras do protocolo <span id="lbl-k">4</span></label>
+      <input type="range" id="sl-k" min="2" max="10" value="4" step="1">
+    </div>
+    <div id="nyq-info" class="nyq-info">Nyquist: —</div>
+  </div>
+
+  <div>
+    <div class="sec-label">Precisão da máquina ε</div>
+    <div class="prec-group">
+      <button class="prec-btn" data-eps="-3" onclick="setPrec(this)">
+        float16 <span class="eps">ε ≈ 1e-3</span>
+      </button>
+      <button class="prec-btn active" data-eps="-7" onclick="setPrec(this)">
+        float32 <span class="eps">ε ≈ 1e-7</span>
+      </button>
+      <button class="prec-btn" data-eps="-15" onclick="setPrec(this)">
+        float64 <span class="eps">ε ≈ 1e-15</span>
+      </button>
+    </div>
+  </div>
+
+  <div>
+    <div class="sec-label">Diagnósticos</div>
+    <div class="metrics">
+      <div id="status-bar" class="status-bar stable">✓ ESTÁVEL</div>
+      <div class="metric">
+        <div class="metric-label">Condição κ(A) via SVD</div>
+        <div class="metric-value" id="m-cond">—</div>
+      </div>
+      <div class="metric">
+        <div class="metric-label">log₁₀ κ(A)</div>
+        <div class="metric-value" id="m-logk">—</div>
+      </div>
+      <div class="metric">
+        <div class="metric-label">Limite de precisão 1/ε</div>
+        <div class="metric-value" id="m-lim">—</div>
+      </div>
+      <div class="metric">
+        <div class="metric-label">Erro RMS de amplitude</div>
+        <div class="metric-value" id="m-rms">—</div>
+      </div>
+    </div>
+  </div>
+</aside>
+
+<main>
+  <div class="charts-top">
+    <div class="card">
+      <div class="card-title">
+        Reconstrução do sinal
+        <span id="tag-sig" class="tag tag-good">LIMPO</span>
+      </div>
+      <div class="chart-wrap" style="height:210px">
+        <canvas id="ch-sig" role="img" aria-label="Sinal verdadeiro vs sinal reconstruído">Reconstrução do sinal</canvas>
+      </div>
+      <div class="legend">
+        <div class="legend-item"><div class="leg-line" style="background:#4fe8a3"></div> sinal verdadeiro x(t)</div>
+        <div class="legend-item"><div class="leg-dash" style="border-color:#e8934f"></div> reconstruído x̂(t)</div>
+        <div class="legend-item"><div class="leg-dot" style="background:#4fa3e8"></div> amostras b</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        Reconstrução com inversa explícita A⁻¹
+        <span class="tag tag-info">A⁻¹·b</span>
+      </div>
+      <div class="chart-wrap" style="height:210px">
+        <canvas id="ch-sig-inv" role="img" aria-label="Sinal reconstruído via inversa explícita da matriz A">Reconstrução A inversa</canvas>
+      </div>
+      <div class="legend">
+        <div class="legend-item"><div class="leg-line" style="background:#4fe8a3"></div> sinal verdadeiro x(t)</div>
+        <div class="legend-item"><div class="leg-dash" style="border-color:#e8934f"></div> reconstruído x̂(t) via A⁻¹</div>
+        <div class="legend-item"><div class="leg-dot" style="background:#4fa3e8"></div> amostras b</div>
+      </div>
+      <div class="note-box" style="margin-top:2px">
+        Inversa explícita amplifica erros de arredondamento em A quando κ(A) é grande; pode divergir do <span>solve</span> vizinho.
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">
+        κ(A) vs Δt — limite de precisão
+        <span class="tag tag-info">resultado chave</span>
+      </div>
+      <div class="chart-wrap" style="height:210px">
+        <canvas id="ch-cond" role="img" aria-label="Número de condição da matriz A em função do intervalo de amostragem">Condition number vs Δt</canvas>
+      </div>
+      <div class="legend">
+        <div class="legend-item"><div class="leg-line" style="background:#e8934f"></div> log₁₀ κ(A)</div>
+        <div class="legend-item"><div class="leg-dash" style="border-color:#e84f6a"></div> limite 1/ε</div>
+        <div class="legend-item"><div class="leg-dot" style="background:#4fa3e8"></div> Δt atual</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="charts-error">
+    <div class="card">
+      <div class="card-title">
+        Análise de erro direta (forward)
+        <span class="tag tag-info">c − ĉ</span>
+      </div>
+      <div class="chart-wrap" style="height:185px">
+        <canvas id="ch-err-direct" role="img" aria-label="Erro de amplitude por portadora, método solve">Erro solve</canvas>
+      </div>
+      <div class="legend">
+        <div class="legend-item"><div class="leg-dot" style="background:#e8934f"></div> erro cⱼ − ĉⱼ (forward)</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="charts-bottom">
+    <div class="card">
+      <div class="card-title">Mapa de calor da matriz A</div>
+      <div class="heatmap-wrap" style="position:relative">
+        <canvas id="heatmap" width="220" height="220" style="cursor:crosshair"></canvas>
+        <div id="hm-tooltip" style="display:none;position:absolute;pointer-events:none;background:#111720;border:1px solid rgba(100,180,255,.3);border-radius:4px;padding:5px 9px;font-family:var(--mono);font-size:10px;color:var(--text);white-space:nowrap;z-index:10"></div>
+        <div style="display:flex;justify-content:space-between;width:220px">
+          <span style="font-family:var(--mono);font-size:9px;color:var(--muted)">col → portadora fⱼ</span>
+          <span style="font-family:var(--mono);font-size:9px;color:var(--muted)">linha ↓ amostra tᵢ</span>
+        </div>
+      </div>
+      <div class="heatmap-sub">linhas idênticas = mal condicionado · passe o mouse para ver valores</div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Espectro de valores singulares log₁₀ σᵢ</div>
+      <div class="chart-wrap" style="height:185px">
+        <canvas id="ch-sv" role="img" aria-label="Valores singulares da matriz A em escala logarítmica">Singular value spectrum</canvas>
+      </div>
+      <div class="legend">
+        <div class="legend-item"><div class="leg-dot" style="background:#a34fe8"></div> σᵢ(A)</div>
+        <div class="legend-item"><div class="leg-dash" style="border-color:#e84f6a"></div> piso ε</div>
+      </div>
+      <div class="note-box">
+        κ(A) = σ_max / σ_min<br>
+        <span>σ abaixo do piso ε → informação perdida</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Recuperação de amplitude c vs ĉ</div>
+      <div class="chart-wrap" style="height:185px">
+        <canvas id="ch-amp" role="img" aria-label="Amplitudes verdadeiras do protocolo vs amplitudes recuperadas">Amplitude recovery</canvas>
+      </div>
+      <div class="legend">
+        <div class="legend-item"><div class="leg-dot" style="background:#4fe8a3"></div> cⱼ verdadeiro</div>
+        <div class="legend-item"><div class="leg-dot" style="background:#e84f6a"></div> ĉⱼ recuperado</div>
+      </div>
+    </div>
+  </div>
+</main>
+</div>
+
+<script>
+// ── state ────────────────────────────────────────────────────────────────────
+const S = { dt: 0.05, k: 4, epsExp: -7 };
+const charts = {};
+const condCache = {};
+
+// ── protocol helpers ─────────────────────────────────────────────────────────
+function getFreqs(k) {
+  return Array.from({ length: k }, (_, j) => j + 1);
+}
+
+function getTrueC(k) {
+  const base = [1.0, 0.6, 0.8, 0.4, 0.7, 0.3, 0.9, 0.5, 0.35, 0.65];
+  return base.slice(0, k);
+}
+
+// ── build measurement matrix A (N x k) ───────────────────────────────────────
+// Aij = sin(2π * fj * ti),  ti = i * dt
+function buildA(N, k, dt) {
+  const freqs = getFreqs(k);
+  return Array.from({ length: N }, (_, i) => {
+    const t = (i + 1) * dt;
+    return freqs.map(f => Math.sin(2 * Math.PI * f * t));
+  });
+}
+
+// ── SVD-based condition number via numeric.js ─────────────────────────────────
+function condFromSVD(A) {
+  try {
+    const svd = numeric.svd(A);
+    const s = svd.S;
+    const sMax = s[0];
+    const sMin = s[s.length - 1];
+    if (Math.abs(sMin) < 1e-300) return 1e18;
+    return Math.min(Math.abs(sMax / sMin), 1e18);
+  } catch(e) {
+    return 1e18;
+  }
+}
+
+// ── solve system via numeric.js ───────────────────────────────────────────────
+// N == k : direct solve
+// N  > k : least squares via normal equations AtA c = Atb
+function solveSystem(A, b, N, k) {
+  try {
+    if (N === k) {
+      return numeric.solve(A, b);
+    } else {
+      const At  = numeric.transpose(A);
+      const AtA = numeric.dot(At, A);
+      const Atb = numeric.dot(At, b);
+      return numeric.solve(AtA, Atb);
+    }
+  } catch(e) {
+    return Array(k).fill(NaN);
+  }
+}
+
+// ── precompute condition curve (cached per k) ─────────────────────────────────
+function getCondCurve(k) {
+  if (condCache[k]) return condCache[k];
+  const pts = [];
+  for (let i = 1; i <= 200; i++) {
+    const dt = i * 0.001;
+    const A  = buildA(k, k, dt);
+    const kappa = condFromSVD(A);
+    pts.push({ dt: +dt.toFixed(3), logK: +Math.min(Math.log10(Math.max(kappa, 1)), 18).toFixed(3) });
+  }
+  condCache[k] = pts;
+  return pts;
+}
+
+// ── precision simulation ─────────────────────────────────────────────────────
+function truncate(v, epsExp) {
+  if (epsExp === -7)  return Math.fround(v);
+  if (epsExp === -3)  return parseFloat(v.toPrecision(3));
+  return v; // float64: no truncation
+}
+
+function applyPrecision(M, epsExp) {
+  return M.map(row => row.map(v => truncate(v, epsExp)));
+}
+
+function formatCoef(v) {
+  if (v === Infinity) return '+∞';
+  if (v === -Infinity) return '-∞';
+  if (typeof v === 'number' && !isFinite(v)) return 'NaN';
+  return Number(v).toExponential(2);
+}
+
+/** Min/max for the numeric error axis (includes 0). Used for horizontal error bars. */
+function errAxisBounds(errArr) {
+  const vals = errArr.filter(v => v != null && isFinite(v));
+  if (!vals.length) return { min: -1, max: 1 };
+  const lo = Math.min(0, ...vals);
+  const hi = Math.max(0, ...vals);
+  const span = hi - lo;
+  const pad = Math.max(span * 0.08, 0.05);
+  return { min: lo - pad, max: hi + pad };
+}
+
+// ── main update ───────────────────────────────────────────────────────────────
+function update() {
+  const { dt, k, epsExp } = S;
+  const N = k;
+  const eps       = 10 ** epsExp;
+  const logEpsInv = -epsExp;
+  const freqs     = getFreqs(k);
+  const trueC     = getTrueC(k);
+
+  // A is N x k; for condition number always use square k x k version
+  const A   = buildA(N, k, dt);
+  const Asq = buildA(k, k, dt);
+
+  // apply machine precision truncation to A and b
+  const Ap  = applyPrecision(A,   epsExp);
+  const Asqp= applyPrecision(Asq, epsExp);
+
+  // generate measurements with precision-truncated A
+  const b = Ap.map(row => truncate(row.reduce((s, v, j) => s + v * trueC[j], 0), epsExp));
+
+  // SVD of square precision-truncated matrix
+  let kappa = 1, singularValues = [];
+  try {
+    const svd = numeric.svd(Asqp);
+    singularValues = svd.S;
+    const sMax = singularValues[0];
+    const sMin = singularValues[singularValues.length - 1];
+    kappa = Math.abs(sMin) < 1e-300 ? 1e18 : Math.min(Math.abs(sMax / sMin), 1e18);
+  } catch(e) {
+    kappa = 1e18;
+    singularValues = Array(k).fill(1);
+  }
+
+  const logKappa = Math.log10(Math.max(kappa, 1));
+
+  // solve for amplitudes
+  const cHat = solveSystem(Ap, b, N, k);
+
+  // explicit ordinary inverse ĉ = A⁻¹b (same Ap, b as above)
+  let cHatInv = Array(k).fill(0);
+  try {
+    const Ainv = math.inv(math.matrix(Ap));
+    const bCol = math.matrix(b.map(v => [v]));
+    const cMat = math.multiply(Ainv, bCol);
+    const cArr = cMat.toArray();
+    cHatInv = cArr.map(row => (Array.isArray(row) ? row[0] : row));
+  } catch (e) {
+    cHatInv = Array(k).fill(NaN);
+  }
+
+  // reconstruct signal on fine time grid — fixed window: 2 periods of f1=1Hz
+  const FINE  = 300;
+  const tMax  = 2.0;
+  const ts    = Array.from({ length: FINE }, (_, i) => i / (FINE - 1) * tMax);
+  const yTrue = ts.map(t => trueC.reduce((s, c, j) => s + c * Math.sin(2 * Math.PI * freqs[j] * t), 0));
+  const CLAMP = 5;
+  const yRec  = ts.map(t => {
+    const v = cHat.reduce((s, c, j) => s + (isFinite(c) ? c : 0) * Math.sin(2 * Math.PI * freqs[j] * t), 0);
+    return isFinite(v) ? Math.max(-CLAMP, Math.min(CLAMP, v)) : null;
+  });
+  const yRecInv = ts.map(t => {
+    const v = cHatInv.reduce((s, c, j) => s + (isFinite(c) ? c : 0) * Math.sin(2 * Math.PI * freqs[j] * t), 0);
+    return isFinite(v) ? Math.max(-CLAMP, Math.min(CLAMP, v)) : null;
+  });
+
+  const errDirect = trueC.map((c, j) => (isFinite(cHat[j]) ? c - cHat[j] : null));
+
+  const cHatAllFinite = cHat.every(v => isFinite(v));
+  let rmsAmp = NaN;
+  if (cHatAllFinite) {
+    rmsAmp = Math.sqrt(
+      trueC.reduce((s, c, j) => s + (c - cHat[j]) ** 2, 0) / k
+    );
+  }
+  const rmsValid = cHatAllFinite && isFinite(rmsAmp);
+
+  // flags
+  const bad     = logKappa > logEpsInv;
+  const warn    = logKappa > logEpsInv * 0.75;
+  const fMax    = freqs[freqs.length - 1];
+  const nyqDt   = 1 / (2 * fMax);
+  const aliasing = dt > nyqDt;
+
+  // ── metrics ───────────────────────────────────────────────────────────────
+  document.getElementById('m-cond').textContent = kappa > 1e15 ? '> 1e15' : kappa.toExponential(2);
+  document.getElementById('m-cond').className   = 'metric-value ' + (bad ? 'bad' : warn ? 'warn' : 'good');
+  document.getElementById('m-logk').textContent = logKappa.toFixed(2);
+  document.getElementById('m-logk').className   = 'metric-value ' + (bad ? 'bad' : warn ? 'warn' : 'good');
+  document.getElementById('m-lim').textContent  = (1 / eps).toExponential(2);
+  const mRms = document.getElementById('m-rms');
+  if (!rmsValid) {
+    mRms.textContent = '—';
+    mRms.className   = 'metric-value bad';
+  } else {
+    mRms.textContent = rmsAmp.toExponential(2);
+    mRms.className   = 'metric-value ' + (rmsAmp > 0.5 ? 'bad' : rmsAmp > 0.05 ? 'warn' : 'good');
+  }
+
+  const sb = document.getElementById('status-bar');
+  if (aliasing) {
+    sb.className = 'status-bar warning'; sb.textContent = '△ ALIASING (Δt muito grande)';
+  } else if (bad) {
+    sb.className = 'status-bar unstable'; sb.textContent = '⚠ NUMERICAMENTE INSTÁVEL';
+  } else if (warn) {
+    sb.className = 'status-bar warning'; sb.textContent = '△ APROXIMANDO DO LIMITE';
+  } else {
+    sb.className = 'status-bar stable'; sb.textContent = '✓ ESTÁVEL';
+  }
+
+  const tagSig = document.getElementById('tag-sig');
+  if (bad || !rmsValid || rmsAmp > 0.5)       { tagSig.className = 'tag tag-bad';  tagSig.textContent = 'CORROMPIDO'; }
+  else if (warn || rmsAmp > 0.1) { tagSig.className = 'tag tag-warn'; tagSig.textContent = 'DEGRADADO'; }
+  else                            { tagSig.className = 'tag tag-good'; tagSig.textContent = 'LIMPO'; }
+
+  document.getElementById('nyq-info').textContent =
+    `Nyquist: Δt < ${nyqDt.toFixed(3)} s  |  atual: ${dt.toFixed(3)} s  ${aliasing ? '⚠ aliasing!' : '✓'}`;
+
+  // ── chart helpers ─────────────────────────────────────────────────────────
+  const gc = 'rgba(100,180,255,0.07)';
+  const tc = '#4a6a8a';
+  const baseScales = {
+    x: { grid:{color:gc}, ticks:{color:tc, font:{size:9}, maxTicksLimit:6} },
+    y: { grid:{color:gc}, ticks:{color:tc, font:{size:9}} }
+  };
+  const basePlugins = {
+    legend: { display: false },
+    tooltip: {
+      titleFont:{size:10}, bodyFont:{size:10},
+      backgroundColor:'#111720', borderColor:'rgba(100,180,255,.2)', borderWidth:1
+    }
+  };
+
+  function mkChart(id, config) {
+    if (charts[id]) charts[id].destroy();
+    charts[id] = new Chart(document.getElementById(id).getContext('2d'), config);
+  }
+
+  // ── 1. signal reconstruction ──────────────────────────────────────────────
+  // linear x-axis with {x,y} objects so scatter samples align perfectly
+  const YMAX = 4;
+  const sigTrue    = ts.map((t, i) => ({ x: +t.toFixed(4), y: +yTrue[i].toFixed(5) }));
+  const sigRec     = ts.map((t, i) => ({ x: +t.toFixed(4), y: yRec[i] != null ? +yRec[i].toFixed(5) : null }));
+  const sigSamples = Array.from({ length: N }, (_, i) => ({
+    x: +((i + 1) * dt).toFixed(4),
+    y: +b[i].toFixed(5)
+  }));
+
+  mkChart('ch-sig', {
+    type: 'scatter',
+    data: {
+      datasets: [
+        { label:'sinal verdadeiro x(t)',
+          data: sigTrue,
+          borderColor:'#4fe8a3', backgroundColor:'transparent',
+          borderWidth:2, pointRadius:0, tension:0, showLine:true },
+        { label:'reconstructed',
+          data: sigRec,
+          borderColor:'#e8934f', backgroundColor:'transparent',
+          borderWidth:2.5, pointRadius:0, tension:0, showLine:true,
+          borderDash:[8,4] },
+        { label:'amostras b',
+          data: sigSamples,
+          borderColor:'#4fa3e8', backgroundColor:'#4fa3e8',
+          pointRadius:6, pointHoverRadius:8, showLine:false }
+      ]
+    },
+    options: {
+      responsive:true, maintainAspectRatio:false, animation:{duration:80},
+      plugins: basePlugins,
+      scales: {
+        x: { ...baseScales.x, type:'linear', title:{display:true, text:'t (s)', color:tc, font:{size:9}} },
+        y: { ...baseScales.y, min:-YMAX, max:YMAX }
+      }
+    }
+  });
+
+  const sigRecInv = ts.map((t, i) => ({ x: +t.toFixed(4), y: yRecInv[i] != null ? +yRecInv[i].toFixed(5) : null }));
+  mkChart('ch-sig-inv', {
+    type: 'scatter',
+    data: {
+      datasets: [
+        { label:'sinal verdadeiro x(t)',
+          data: sigTrue,
+          borderColor:'#4fe8a3', backgroundColor:'transparent',
+          borderWidth:2, pointRadius:0, tension:0, showLine:true },
+        { label:'reconstructed A⁻¹',
+          data: sigRecInv,
+          borderColor:'#e8934f', backgroundColor:'transparent',
+          borderWidth:2.5, pointRadius:0, tension:0, showLine:true,
+          borderDash:[8,4] },
+        { label:'amostras b',
+          data: sigSamples,
+          borderColor:'#4fa3e8', backgroundColor:'#4fa3e8',
+          pointRadius:6, pointHoverRadius:8, showLine:false }
+      ]
+    },
+    options: {
+      responsive:true, maintainAspectRatio:false, animation:{duration:80},
+      plugins: basePlugins,
+      scales: {
+        x: { ...baseScales.x, type:'linear', title:{display:true, text:'t (s)', color:tc, font:{size:9}} },
+        y: { ...baseScales.y, min:-YMAX, max:YMAX }
+      }
+    }
+  });
+
+  // ── 2. condition number curve ─────────────────────────────────────────────
+  const curve  = getCondCurve(k);
+  const curIdx = curve.reduce((best, p, i) =>
+    Math.abs(p.dt - dt) < Math.abs(curve[best].dt - dt) ? i : best, 0);
+
+  mkChart('ch-cond', {
+    type: 'line',
+    data: {
+      labels: curve.map(p => p.dt),
+      datasets: [
+        { data: curve.map(p => p.logK), borderColor:'#e8934f', borderWidth:2.5, pointRadius:0, tension:0 },
+        { data: curve.map(() => logEpsInv), borderColor:'#e84f6a', borderWidth:1.5, pointRadius:0, borderDash:[6,3] },
+        { type:'scatter',
+          data: [{ x: curve[curIdx].dt, y: curve[curIdx].logK }],
+          borderColor:'#4fa3e8', backgroundColor:'#4fa3e8', pointRadius:7 }
+      ]
+    },
+    options: {
+      responsive:true, maintainAspectRatio:false, animation:{duration:80},
+      plugins: basePlugins,
+      scales: {
+        x: { ...baseScales.x, title:{display:true, text:'Δt (s)', color:tc, font:{size:9}} },
+        y: { ...baseScales.y, min:0, max:18, title:{display:true, text:'log₁₀ κ(A)', color:tc, font:{size:9}} }
+      }
+    }
+  });
+
+  // ── 3. singular value spectrum ────────────────────────────────────────────
+  const svData = singularValues.map((v, i) => ({
+    x: i + 1,
+    y: +Math.log10(Math.max(Math.abs(v), 1e-20)).toFixed(3)
+  }));
+
+  mkChart('ch-sv', {
+    type: 'line',
+    data: {
+      labels: svData.map(p => p.x),
+      datasets: [
+        { data: svData.map(p => p.y),
+          borderColor:'#a34fe8', backgroundColor:'rgba(163,79,232,0.6)',
+          borderWidth:2, pointRadius:5, pointHoverRadius:7, tension:0 },
+        { data: svData.map(() => Math.log10(eps)),
+          borderColor:'#e84f6a', borderWidth:1.5, pointRadius:0, borderDash:[6,3] }
+      ]
+    },
+    options: {
+      responsive:true, maintainAspectRatio:false, animation:{duration:80},
+      plugins: basePlugins,
+      scales: {
+        x: { ...baseScales.x, ticks:{...baseScales.x.ticks, stepSize:1},
+             title:{display:true, text:'índice i', color:tc, font:{size:9}} },
+        y: { ...baseScales.y, title:{display:true, text:'log₁₀ σᵢ', color:tc, font:{size:9}} }
+      }
+    }
+  });
+
+  // ── 4. amplitude recovery ─────────────────────────────────────────────────
+  const ampPlugins = {
+    legend: { display: false },
+    tooltip: {
+      titleFont:{size:10}, bodyFont:{size:10},
+      backgroundColor:'#111720', borderColor:'rgba(100,180,255,.2)', borderWidth:1,
+      callbacks: {
+        label(ctx) {
+          const j = ctx.dataIndex;
+          if (ctx.datasetIndex === 0) return `cⱼ: ${formatCoef(trueC[j])}`;
+          return `ĉⱼ: ${formatCoef(cHat[j])}`;
+        }
+      }
+    }
+  };
+  mkChart('ch-amp', {
+    type: 'bar',
+    data: {
+      labels: freqs.map(f => `f${f}`),
+      datasets: [
+        { label:'c', data: trueC,
+          backgroundColor:'rgba(79,232,163,0.65)', borderColor:'#4fe8a3', borderWidth:1 },
+        { label:'ĉ', data: cHat.map(v => (isFinite(v) ? +Math.max(-5, Math.min(5, v)).toFixed(4) : null)),
+          backgroundColor:'rgba(232,79,106,0.65)', borderColor:'#e84f6a', borderWidth:1 }
+      ]
+    },
+    options: {
+      responsive:true, maintainAspectRatio:false, animation:{duration:80},
+      plugins: ampPlugins,
+      scales: {
+        x: { ...baseScales.x, ticks:{...baseScales.x.ticks, maxRotation:0} },
+        y: { ...baseScales.y, min:-2, max:2 }
+      }
+    }
+  });
+
+  const xBd = errAxisBounds(errDirect);
+  const errTooltip = {
+    titleFont:{size:10}, bodyFont:{size:10},
+    backgroundColor:'#111720', borderColor:'rgba(100,180,255,.2)', borderWidth:1,
+    callbacks: {
+      label(ctx) {
+        const j = ctx.dataIndex;
+        const v = ctx.parsed.x;
+        if (v == null || (typeof v === 'number' && !isFinite(v))) return `f${freqs[j]}: (ĉ não finito)`;
+        return `erro cⱼ−ĉⱼ: ${v.toExponential(2)}`;
+      }
+    }
+  };
+  mkChart('ch-err-direct', {
+    type: 'bar',
+    data: {
+      labels: freqs.map(f => `f${f}`),
+      datasets: [{
+        data: errDirect,
+        backgroundColor:'rgba(232,147,79,0.55)', borderColor:'#e8934f', borderWidth:1
+      }]
+    },
+    options: {
+      indexAxis: 'y',
+      responsive:true, maintainAspectRatio:false, animation:{duration:80},
+      plugins: { legend: { display: false }, tooltip: errTooltip },
+      scales: {
+        x: {
+          ...baseScales.x,
+          min: xBd.min,
+          max: xBd.max,
+          title:{ display:true, text:'erro cⱼ − ĉⱼ (forward)', color:tc, font:{size:9} }
+        },
+        y: { ...baseScales.y, ticks:{...baseScales.y.ticks, maxRotation:0} }
+      }
+    }
+  });
+
+  // ── 5. heatmap ────────────────────────────────────────────────────────────
+  drawHeatmap(A, N, k);
+}
+
+let _hmMatrix = [], _hmN = 0, _hmK = 0;
+
+function drawHeatmap(A, N, k) {
+  _hmMatrix = A; _hmN = N; _hmK = k;
+  const canvas = document.getElementById('heatmap');
+  const ctx    = canvas.getContext('2d');
+  const size   = 220;
+  canvas.width = size; canvas.height = size;
+  ctx.clearRect(0, 0, size, size);
+  const cw = size / k;
+  const rh = size / N;
+  for (let i = 0; i < N; i++) {
+    for (let j = 0; j < k; j++) {
+      const v = A[i][j];
+      const t = (v + 1) / 2;
+      const r = Math.round(t * 232 + (1-t) * 20);
+      const g = Math.round(t * 147 + (1-t) * 90);
+      const b = Math.round(t * 79  + (1-t) * 210);
+      ctx.fillStyle = `rgb(${r},${g},${b})`;
+      ctx.fillRect(j * cw, i * rh, cw - 0.5, rh - 0.5);
+    }
+  }
+  ctx.strokeStyle = 'rgba(0,0,0,0.2)';
+  ctx.lineWidth   = 0.5;
+  for (let i = 0; i <= N; i++) {
+    ctx.beginPath(); ctx.moveTo(0, i*rh); ctx.lineTo(size, i*rh); ctx.stroke();
+  }
+  for (let j = 0; j <= k; j++) {
+    ctx.beginPath(); ctx.moveTo(j*cw, 0); ctx.lineTo(j*cw, size); ctx.stroke();
+  }
+}
+
+// heatmap hover
+(function() {
+  const canvas  = document.getElementById('heatmap');
+  const tooltip = document.getElementById('hm-tooltip');
+  canvas.addEventListener('mousemove', function(e) {
+    if (!_hmMatrix.length) return;
+    const rect = canvas.getBoundingClientRect();
+    const mx   = e.clientX - rect.left;
+    const my   = e.clientY - rect.top;
+    const size = 220;
+    const cw   = size / _hmK;
+    const rh   = size / _hmN;
+    const j    = Math.floor(mx / cw);
+    const i    = Math.floor(my / rh);
+    if (i < 0 || i >= _hmN || j < 0 || j >= _hmK) {
+      tooltip.style.display = 'none'; return;
+    }
+    const val = _hmMatrix[i][j];
+    const t   = ((i + 1) * S.dt).toFixed(4);
+    const f   = j + 1;
+    tooltip.innerHTML =
+      `<span style="color:var(--muted)">row i=${i+1}</span>  t = ${t}s<br>` +
+      `<span style="color:var(--muted)">col j=${j+1}</span>  f = ${f}Hz<br>` +
+      `<span style="color:var(--accent)">A[${i+1}][${j+1}]</span> = <span style="color:var(--text)">${val.toFixed(6)}</span>`;
+    // position tooltip — flip left if near right edge
+    const tipX = mx + 12;
+    const tipY = my - 10;
+    tooltip.style.left = (tipX + 160 > size ? mx - 165 : tipX) + 'px';
+    tooltip.style.top  = Math.max(0, tipY) + 'px';
+    tooltip.style.display = 'block';
+  });
+  canvas.addEventListener('mouseleave', function() {
+    tooltip.style.display = 'none';
+  });
+})();
+
+// ── slider wiring ─────────────────────────────────────────────────────────────
+document.getElementById('sl-dt').addEventListener('input', function() {
+  S.dt = this.value / 1000;
+  document.getElementById('lbl-dt').textContent = S.dt.toFixed(3) + ' s';
+  update();
+});
+
+document.getElementById('sl-k').addEventListener('input', function() {
+  S.k = parseInt(this.value);
+  document.getElementById('lbl-k').textContent = S.k;
+  update();
+});
+
+function setPrec(btn) {
+  document.querySelectorAll('.prec-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  S.epsExp = parseInt(btn.dataset.eps);
+  update();
+}
+
+// initial render
+update();
+</script>
+</body>
+</html>
